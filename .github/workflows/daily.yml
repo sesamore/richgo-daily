@@ -1,0 +1,117 @@
+name: 관심부동산 일일 수집 (리치고)
+
+on:
+  schedule:
+    - cron: '50 13 * * *'   # 22:50 KST 본 실행
+    - cron: '25 14 * * *'   # 23:25 KST 재시도 (그날 결과가 있으면 건너뜀)
+  workflow_dispatch:
+    inputs:
+      date:
+        description: '기준일 2026-12-01 (비우면 오늘 KST, 06시 전이면 전날)'
+        required: false
+        default: ''
+      force:
+        description: '이미 있는 기준일도 다시 수집해 덮어쓰기'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: richgo-daily
+  cancel-in-progress: false
+
+jobs:
+  collect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 150   # 공개 MCP 한도(IP당 10분 120회)에 맞춰 천천히 호출. 첫 실행은 단지 ID 찾기까지 약 50분
+    env:
+      TZ: Asia/Seoul
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 기준일 결정
+        id: d
+        run: |
+          H=$(date +%H); H=${H#0}
+          EV="${{ github.event_name }}"
+          if [ -n "${{ inputs.date }}" ]; then D="${{ inputs.date }}"
+          elif [ "$EV" = "schedule" ]; then
+            # 예약 실행은 저녁 회차. 지연돼 다음 날 18시 전에 돌면 전날 기준일로 기록
+            if [ "$H" -lt 18 ]; then D=$(date -d yesterday +%F); else D=$(date +%F); fi
+          elif [ "$H" -lt 6 ]; then D=$(date -d yesterday +%F)
+          else D=$(date +%F); fi
+          echo "date=$D" >> "$GITHUB_OUTPUT"
+          echo "ymd=${D//-/}" >> "$GITHUB_OUTPUT"
+          if [ -f "data/groups/groups_$D.txt" ] && [ "${{ inputs.force }}" != "true" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "$D 결과가 이미 있어 건너뜁니다." | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "skip=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/setup-node@v4
+        if: steps.d.outputs.skip == 'false'
+        with:
+          node-version: '22'
+
+      - uses: actions/setup-python@v5
+        if: steps.d.outputs.skip == 'false'
+        with:
+          python-version: '3.12'
+
+      - name: 파이썬 패키지
+        if: steps.d.outputs.skip == 'false'
+        run: pip install openpyxl
+
+      - name: 리치고 매물 수집
+        if: steps.d.outputs.skip == 'false'
+        run: |
+          mkdir -p data/groups
+          node collector/collect.mjs data/danji_seed.tsv data/danji_map.tsv "data/groups/groups_${{ steps.d.outputs.date }}.txt"
+
+      - name: 엑셀·호가이력 빌드
+        if: steps.d.outputs.skip == 'false'
+        run: |
+          D="${{ steps.d.outputs.date }}"
+          LABEL="$(date '+%Y-%m-%d %H:%M') KST / 리치고(m.richgo.ai) GitHub Actions"
+          mkdir -p out
+          python pipeline/build_daily.py data/template.xlsx "data/groups/groups_$D.txt" data/history.tsv "$D" "$LABEL" \
+            "out/관심부동산_${{ steps.d.outputs.ymd }}.xlsx" out/history.tsv
+          mv out/history.tsv data/history.tsv
+          cp "out/관심부동산_${{ steps.d.outputs.ymd }}.xlsx.summary.json" data/latest.json
+
+      - name: 전일 대비 분석
+        if: steps.d.outputs.skip == 'false'
+        run: |
+          mkdir -p data/reports
+          python pipeline/diff_report.py data/history.tsv "${{ steps.d.outputs.date }}" "data/reports/${{ steps.d.outputs.date }}.md"
+          cat "data/reports/${{ steps.d.outputs.date }}.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 저장소에 결과 저장
+        if: steps.d.outputs.skip == 'false'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data
+          git commit -m "수집 ${{ steps.d.outputs.date }}" || echo "변경 없음"
+          git pull --rebase origin main
+          git push origin HEAD:main
+
+      - name: 릴리스에 엑셀 첨부
+        if: steps.d.outputs.skip == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="d-${{ steps.d.outputs.date }}"
+          F="out/관심부동산_${{ steps.d.outputs.ymd }}.xlsx"
+          # GitHub은 한글 파일명을 _YYYYMMDD.xlsx 로 바꿔 저장한다. 같은 내용을 영문 이름으로도 올린다.
+          A="out/richgo_${{ steps.d.outputs.ymd }}.xlsx"; cp "$F" "$A"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$F" "$A" --clobber
+            gh release edit "$TAG" --notes-file "data/reports/${{ steps.d.outputs.date }}.md"
+          else
+            gh release create "$TAG" "$F" "$A" --title "관심부동산(리치고) ${{ steps.d.outputs.date }}" \
+              --notes-file "data/reports/${{ steps.d.outputs.date }}.md"
+          fi
