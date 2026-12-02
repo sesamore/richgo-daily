@@ -144,9 +144,9 @@ for i, d in enumerate(kept, start=2):
         19: f'=IF(OR(O{i}="",R{i}=""),"",O{i}-R{i})',
         22: f'=IF(OR(O{i}="",U{i}=""),"",(O{i}-U{i})/U{i})',
         28: d['cnt'], 29: round(d['avg'] / 10000, 2),
-        30: f'=IF(COUNTIFS(호가이력!$F:$F,$AG{i},호가이력!$A:$A,MAX(호가이력!$A:$A)-1)=0,"",_xlfn.MINIFS(호가이력!$K:$K,호가이력!$F:$F,$AG{i},호가이력!$A:$A,MAX(호가이력!$A:$A)-1))',
+        30: f'=IF(COUNTIFS(호가이력!$F:$F,$AG{i},호가이력!$A:$A,MAX(호가이력!$A:$A)-1)=0,"",_xlfn.MINIFS(호가이력!$L:$L,호가이력!$F:$F,$AG{i},호가이력!$A:$A,MAX(호가이력!$A:$A)-1))',
         31: f'=IF(AD{i}="","",P{i}-AD{i})',
-        32: f'=_xlfn.MINIFS(호가이력!$K:$K,호가이력!$F:$F,$AG{i},호가이력!$A:$A,">="&(MAX(호가이력!$A:$A)-6))',
+        32: f'=_xlfn.MINIFS(호가이력!$L:$L,호가이력!$F:$F,$AG{i},호가이력!$A:$A,">="&(MAX(호가이력!$A:$A)-6))',
         33: key(d),
     }
     for c in range(1, 34):
@@ -172,13 +172,17 @@ thin = Side(style='thin', color='FFBFBFBF')
 bd = Border(left=thin, right=thin, top=thin, bottom=thin)
 hs = wb['호가이력']
 hs.delete_rows(2, hs.max_row)
-num_cols = {5: float, 8: float, 9: int, 10: int, 11: float, 12: float, 13: float, 17: int}
-for c in range(1, len(HH) + 1):  # 템플릿에 없는 새 머리글(세대수)은 앞 열 서식을 복사
-    if hs.cell(1, c).value is None:
-        hs.cell(1, c, HH[c - 1])._style = copy.copy(hs.cell(1, c - 1)._style)
-        hs.column_dimensions[get_column_letter(c)].width = 9
+# 엑셀 호가이력 시트 열 순서: 세대수를 아파트명(G) 바로 옆 H열에 둔다 (history.tsv 열 순서는 그대로)
+XORD = [0, 1, 2, 3, 4, 5, 6, 16, 7, 8, 9, 10, 11, 12, 13, 14, 15]
+hdr_style = copy.copy(hs.cell(1, 1)._style)
+old_w = {k: hs.column_dimensions[get_column_letter(k + 1)].width for k in range(16)}
+for c, k in enumerate(XORD, 1):
+    h = hs.cell(1, c, HH[k]); h._style = copy.copy(hdr_style)
+    hs.column_dimensions[get_column_letter(c)].width = old_w.get(k) or 9
+num_cols = {5: float, 8: int, 9: float, 10: int, 11: int, 12: float, 13: float, 14: float}
 for i, row in enumerate(hist, start=2):
-    for c, val in enumerate(row, 1):
+    for c, k in enumerate(XORD, 1):
+        val = row[k]
         if c == 1:
             val = datetime.date.fromisoformat(val)
         elif c in num_cols and val != '':
@@ -186,10 +190,10 @@ for i, row in enumerate(hist, start=2):
         cell = hs.cell(i, c, val)
         cell.font = Font(name='맑은 고딕', size=10); cell.border = bd
     hs.cell(i, 1).number_format = 'yyyy-mm-dd'
-    for c in (11, 12, 13):
+    for c in (12, 13, 14):
         hs.cell(i, c).number_format = '0.00'
-    hs.cell(i, 17).number_format = '#,##0'
-hs.auto_filter.ref = f'A1:{get_column_letter(len(HH))}{len(hist) + 1}'
+    hs.cell(i, 8).number_format = '#,##0'
+hs.auto_filter.ref = f'A1:{get_column_letter(len(XORD))}{len(hist) + 1}'
 
 xs = wb['제외매물']
 xs.delete_rows(2, xs.max_row)
