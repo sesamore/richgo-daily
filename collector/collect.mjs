@@ -81,7 +81,7 @@ for (const s of targets) {
     const jibun = o.address?.jibun || '';
     if (!jibun.includes(s.dn.replace(/\d+가$/, ''))) { skipDong++; map[s.aseq].id = '-'; continue; } // 동이 다르면 다른 단지로 보고 제외
     const hh = o.households || 0; const mv = parseInt((o.construct_date || '0').slice(0, 4)) || 0;
-    const tflr = (String(o.floors || '').match(/(\d+)/) || [])[1] || '';
+    const tflr = (String(o.floors || '').match(/\d+/g) || []).pop() || '';  // '5~11층' → 11
     if (hh < HH_MIN) continue;
     for (const p of o.pyeongs || []) {
       const ex = num(p.private_area_m2), sp = num(p.supply_area_m2), L = p.sale_listings || {};
